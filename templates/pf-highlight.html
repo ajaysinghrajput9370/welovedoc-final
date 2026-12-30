@@ -670,7 +670,7 @@
     <section class="hero">
         <div class="container">
             <h1>PF <span class="highlight">Highlighter</span></h1>
-            <p>Upload your PDF and Excel files to highlight PF numbers with precision — instantly.</p>
+            <p>Upload your ECR PDF, then an Excel file or pasted numbers, to highlight PF numbers with precision — instantly.</p>
         </div>
     </section>
 
@@ -690,7 +690,12 @@
                             <i class="fas fa-file-excel"></i> Select Excel
                         </button>
                     </div>
-                    <div class="upload-sub" style="margin-top:-4px;">Upload a PDF and an Excel file with PF numbers</div>
+                    <div class="upload-sub" style="margin-top:-4px;">ECR PDF chunein. Phir Excel chunein, ya neeche UAN numbers paste karein.</div>
+
+                    <div style="width:100%; max-width:480px;">
+                        <div class="upload-label">UAN numbers paste karein (Excel na ho to)</div>
+                        <textarea id="pasteBox" class="form-control" rows="4" inputmode="numeric" placeholder="Har line mein ek number, jaise 100123456789"></textarea>
+                    </div>
 
                     <!-- File List -->
                     <div class="file-list" id="fileList"></div>
@@ -761,6 +766,9 @@
 
             let pdfFile = null;
             let excelFile = null;
+
+            const pasteBox = document.getElementById('pasteBox');
+            pasteBox.addEventListener('input', () => { resultSection.style.display = 'none'; updateButtons(); });
 
             // Hidden file inputs
             const hiddenPdf = document.createElement('input');
@@ -892,10 +900,9 @@
             }
 
             function updateButtons() {
-                processBtn.disabled = !(pdfFile && excelFile);
-                if (!pdfFile || !excelFile) {
-                    resultSection.style.display = 'none';
-                }
+                const ready = pdfFile && (excelFile || pasteBox.value.trim());
+                processBtn.disabled = !ready;
+                if (!ready) resultSection.style.display = 'none';
             }
 
             function formatSize(bytes) {
@@ -907,66 +914,37 @@
             }
 
             // ******************* FIXED PROCESS BUTTON *******************
-            processBtn.addEventListener('click', function() {
-                if (!pdfFile || !excelFile) {
-                    alert('Please select both a PDF and an Excel file.');
-                    return;
-                }
-
-                // Build FormData
+            processBtn.addEventListener('click', async function() {
                 const formData = new FormData();
                 formData.append('pdf_file', pdfFile);
-                formData.append('excel_file', excelFile);
-                formData.append('mode', 'pf');   // mode can be 'pf' or 'esic'
+                if (excelFile) formData.append('excel_file', excelFile);
+                formData.append('numbers', pasteBox.value);
+                formData.append('mode', 'pf');
 
-                // Show spinner & disable button
                 spinner.classList.remove('d-none');
                 btnText.textContent = 'Processing...';
                 processBtn.disabled = true;
+                resultSection.style.display = 'none';
 
-                // Make the actual API call
-                fetch('/process', {
-                    method: 'POST',
-                    body: formData
-                })
-                .then(res => {
-                    if (!res.ok) throw new Error('Server responded with status ' + res.status);
-                    return res.json();
-                })
-                .then(data => {
-                    // Hide spinner & restore button
-                    spinner.classList.add('d-none');
-                    btnText.textContent = 'Process PF Highlighting';
-                    processBtn.disabled = false;
+                try {
+                    const res = await fetch('/process', { method: 'POST', body: formData });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || data.error) throw new Error(data.error || 'Server error ' + res.status);
 
-                    if (data.error) {
-                        alert(data.error);
-                        return;
-                    }
-
-                    // Show result section
+                    pdfDownload.style.display = data.pdf_url ? '' : 'none';
+                    excelDownload.style.display = data.excel_url ? '' : 'none';
+                    if (data.pdf_url) { pdfDownload.href = data.pdf_url; pdfDownload.download = 'pf_highlighted_output.pdf'; }
+                    if (data.excel_url) { excelDownload.href = data.excel_url; excelDownload.download = 'pf_data_not_found.xlsx'; }
                     resultSection.style.display = 'block';
-
-                    // Set download links (assuming data contains pdf_url and excel_url)
-                    pdfDownload.href = data.pdf_url || '#';
-                    excelDownload.href = data.excel_url || '#';
-
-                    // Optionally set download filename attributes
-                    pdfDownload.download = 'pf_highlighted_output.pdf';
-                    excelDownload.download = 'pf_data_not_found.xlsx';
-
-                    // Smooth scroll to result
                     resultSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                })
-                .catch(err => {
-                    console.error('Error:', err);
+                } catch (err) {
+                    alert('Processing failed. ' + err.message);
+                } finally {
                     spinner.classList.add('d-none');
                     btnText.textContent = 'Process PF Highlighting';
                     processBtn.disabled = false;
-                    alert('Processing failed. Please try again.\n' + err.message);
-                });
+                }
             });
-            // **********************************************************
         });
     </script>
 </body>
