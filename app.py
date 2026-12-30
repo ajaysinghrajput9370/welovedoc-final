@@ -1,6 +1,7 @@
 from flask import Flask, render_template, request, jsonify, send_from_directory, redirect, url_for, session, flash, abort
 import os
 import uuid
+import time
 import razorpay
 from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash, check_password_hash 
@@ -557,26 +558,31 @@ def process():
     if "email" not in session or not is_subscription_active(session["email"]):
         return jsonify({"error": "Subscription required"}), 403
 
+    pdf_path = excel_path = None
     try:
         pdf_file = request.files.get('pdf_file')
         excel_file = request.files.get('excel_file')
+        pasted = request.form.get("numbers", "").strip()
         mode = (request.form.get("mode", "pf") or "pf").lower().strip()
 
-        if not pdf_file or not excel_file or pdf_file.filename == '' or excel_file.filename == '':
-            return jsonify({"error": "Please select both PDF and Excel files"}), 400
+        has_excel = bool(excel_file and excel_file.filename)
+        if not pdf_file or not pdf_file.filename or not (has_excel or pasted):
+            return jsonify({"error": "PDF chunein, aur Excel chunein ya numbers paste karein"}), 400
 
-        pdf_filename = f"{uuid.uuid4()}_{secure_filename(pdf_file.filename)}"
-        excel_filename = f"{uuid.uuid4()}_{secure_filename(excel_file.filename)}"
+        _remove_old_results()
 
-        pdf_path = os.path.join(app.config['UPLOAD_FOLDER'], pdf_filename)
-        excel_path = os.path.join(app.config['UPLOAD_FOLDER'], excel_filename)
+        pdf_path = os.path.join(app.config['UPLOAD_FOLDER'], f"{uuid.uuid4().hex}.pdf")
         pdf_file.save(pdf_path)
-        excel_file.save(excel_path)
+        if has_excel:
+            ext = os.path.splitext(excel_file.filename)[1].lower()
+            if ext not in (".xlsx", ".xls", ".csv"):
+                return jsonify({"error": "Excel file .xlsx, .xls ya .csv honi chahiye"}), 400
+            excel_path = os.path.join(app.config['UPLOAD_FOLDER'], f"{uuid.uuid4().hex}{ext}")
+            excel_file.save(excel_path)
 
-        if mode == "pf":
-            output_pdf, not_found_excel = highlight_pf(pdf_path, excel_path, output_folder=app.config['RESULT_FOLDER'])
-        else:
-            output_pdf, not_found_excel = highlight_esic(pdf_path, excel_path, output_folder=app.config['RESULT_FOLDER'])
+        highlighter = highlight_pf if mode == "pf" else highlight_esic
+        output_pdf, not_found_excel = highlighter(
+            pdf_path, excel_path, output_folder=app.config['RESULT_FOLDER'], pasted=pasted)
 
         response = {}
         if output_pdf:
@@ -585,9 +591,27 @@ def process():
             response["excel_url"] = f"/download/{os.path.basename(not_found_excel)}"
 
         return jsonify(response), 200
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
     except Exception as e:
         print("Process error:", e)
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "File process nahi ho payi"}), 500
+    finally:
+        for path in (pdf_path, excel_path):
+            if path and os.path.exists(path):
+                os.remove(path)
+
+
+def _remove_old_results(max_age_seconds=3600):
+    """1 ghante se purani result files hata deta hai."""
+    folder = app.config['RESULT_FOLDER']
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
+        try:
+            if time.time() - os.path.getmtime(path) > max_age_seconds:
+                os.remove(path)
+        except OSError:
+            pass
 
 
 @app.route("/download/<filename>")
